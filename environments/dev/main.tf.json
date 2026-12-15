@@ -1,0 +1,80 @@
+{
+  "variable": {
+    "empresa": {
+      "type": "string"
+    },
+    "produto": {
+      "type": "string"
+    },
+    "aplicacao": {
+      "type": "string"
+    },
+    "owner": {
+      "type": "string"
+    },
+    "centro_custo": {
+      "type": "string"
+    },
+    "ambiente": {
+      "type": "string"
+    },
+    "compute_networks": {
+      "default": {}
+    },
+    "compute_instances": {
+      "default": {}
+    },
+    "container_clusters": {
+      "default": {}
+    },
+    "project": {
+      "type": "string",
+      "description": "ID do projeto GCP."
+    }
+  },
+  "locals": {
+    "labels": {
+      "empresa": "${var.empresa}",
+      "produto": "${var.produto}",
+      "aplicacao": "${var.aplicacao}",
+      "owner": "${var.owner}",
+      "centro-custo": "${var.centro_custo}",
+      "ambiente": "${var.ambiente}",
+      "managed-by": "terraform"
+    }
+  },
+  "resource": {
+    "google_service_account": {
+      "service_account_node": {
+        "for_each": "${var.container_clusters}",
+        "account_id": "sa-${each.value.name}",
+        "display_name": "Nós do ${each.value.name}"
+      }
+    },
+    "google_project_iam_member": {
+      "project_iam_member_node": {
+        "for_each": "${var.container_clusters}",
+        "project": "${var.project}",
+        "role": "roles/container.defaultNodeServiceAccount",
+        "member": "serviceAccount:${google_service_account.service_account_node[each.key].email}"
+      }
+    }
+  },
+  "module": {
+    "compute_network": {
+      "source": "git::https://github.com/samela-pessoa/terraform-gcp-modules.git//compute-network?ref=v1.0.0",
+      "compute_networks": "${{ for k, v in var.compute_networks : k => merge(v, { project = var.project }) }}"
+    },
+    "compute_instance": {
+      "source": "git::https://github.com/samela-pessoa/terraform-gcp-modules.git//compute-instance?ref=v1.0.0",
+      "compute_instances": "${{ for k, v in var.compute_instances : k => merge(v, { project = var.project, labels = local.labels, network_interface = { subnetwork = module.compute_network.compute_subnetwork_ids[v.subnet_key] } }) }}"
+    },
+    "container_cluster": {
+      "source": "git::https://github.com/samela-pessoa/terraform-gcp-modules.git//container-cluster?ref=v1.0.0",
+      "container_clusters": "${{ for k, v in var.container_clusters : k => merge(v, { project = var.project, resource_labels = local.labels, network = module.compute_network.compute_network_ids[v.network_key], subnetwork = module.compute_network.compute_subnetwork_ids[v.subnet_key], workload_identity_config = { workload_pool = \"${var.project}.svc.id.goog\" }, node_pools = { for pk, p in v.node_pools : pk => merge(p, { node_config = merge(p.node_config, { service_account = google_service_account.service_account_node[k].email }) }) } }) }}",
+      "depends_on": [
+        "google_project_iam_member.project_iam_member_node"
+      ]
+    }
+  }
+}
